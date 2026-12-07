@@ -58,7 +58,7 @@ def ogdch():
 def add_users_to_groups():
     """Add all non-admin users as members of all groups.
 
-    Groups are used as categories, so every user needs to be a member of
+    If groups are used as categories, every user needs to be a member of
     every group. Meant to be run regularly by a cronjob.
     """
     user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
