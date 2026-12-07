@@ -54,6 +54,23 @@ def ogdch():
     pass
 
 
+@ogdch.command("add_users_to_groups")
+def add_users_to_groups():
+    """Add all non-admin users as members of all groups.
+
+    Groups are used as categories, so every user needs to be a member of
+    every group. Meant to be run regularly by a cronjob.
+    """
+    user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
+    context = {"model": model, "session": model.Session, "user": user["name"]}
+    try:
+        result = logic.get_action("ogdch_add_users_to_groups")(context, {})
+    except logic.NotAuthorized:
+        click.echo("User is not authorized to perform this action.")
+        sys.exit(1)
+    click.echo(result)
+
+
 @ogdch.command("publish_scheduled_datasets")
 @click.option(
     "--dryrun",

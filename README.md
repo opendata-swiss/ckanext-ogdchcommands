@@ -74,6 +74,15 @@ changes are performed.
 ckan ogdch cleanup_harvestjobs [{source_id}] [--keep={n}}] [--dryrun]
 ```
 
+### Command to add all users to all groups
+Groups are used as categories, so every non-admin user needs to be a member of
+every group. This command does that for all users and groups. It is meant to
+be run regularly by a cronjob.
+
+```bash
+ckan ogdch add_users_to_groups
+```
+
 ### Command to publish private datasets that have a scheduled date
 This command will look for private datasets that have the `scheduled`-field set and will publish it if it is due.
 
