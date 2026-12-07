@@ -77,7 +77,8 @@ ckan ogdch cleanup_harvestjobs [{source_id}] [--keep={n}}] [--dryrun]
 ### Command to add all users to all groups
 Groups are used as categories, so every non-admin user needs to be a member of
 every group. This command does that for all users and groups. It is meant to
-be run regularly by a cronjob.
+be run regularly by a cronjob. It requires ckanext-switzerland-ng; without
+that extension the command reports that the action is missing and exits.
 
 ```bash
 ckan ogdch add_users_to_groups
