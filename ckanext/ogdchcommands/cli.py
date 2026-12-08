@@ -54,6 +54,31 @@ def ogdch():
     pass
 
 
+@ogdch.command("add_users_to_groups")
+def add_users_to_groups():
+    """Add all non-admin users as members of all groups.
+
+    If groups are used as categories, every user needs to be a member of
+    every group. Meant to be run regularly by a cronjob.
+    """
+    user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
+    context = {"model": model, "session": model.Session, "user": user["name"]}
+    try:
+        add_users_to_groups_action = logic.get_action("ogdch_add_users_to_groups")
+    except KeyError:
+        click.echo(
+            "Action 'ogdch_add_users_to_groups' was not found. "
+            "This command requires ckanext-switzerland-ng."
+        )
+        sys.exit(1)
+    try:
+        result = add_users_to_groups_action(context, {})
+    except logic.NotAuthorized:
+        click.echo("User is not authorized to perform this action.")
+        sys.exit(1)
+    click.echo(result)
+
+
 @ogdch.command("publish_scheduled_datasets")
 @click.option(
     "--dryrun",
