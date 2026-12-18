@@ -31,7 +31,6 @@ class OgdchCommandsPlugin(plugins.SingletonPlugin):
             "ogdch_cleanup_harvestjobs": logic.ogdch_cleanup_harvestjobs,
             "ogdch_cleanup_resources": logic.ogdch_cleanup_resources,
             "ogdch_cleanup_filestore": logic.ogdch_cleanup_filestore,
-            "cleanup_package_extra": logic.cleanup_package_extra,
             "ogdch_cleanup_harvestsource": logic.ogdch_cleanup_harvestsource,
         }
 

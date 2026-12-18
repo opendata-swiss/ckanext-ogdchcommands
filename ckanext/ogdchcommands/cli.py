@@ -19,14 +19,6 @@ msg_resource_cleanup = """Resources cleanup:
 ==================
 {} resources in status 'deleted' have been deleted."""
 
-msg_package_extra_cleanup_dryrun = """\npackage extra cleanup for key '{1}':\n\n
-There are {0} package extras with key '{1}'.
-If you want to delete them, run this command
-again without the option --dryrun!\n"""
-
-msg_package_extra_cleanup = """\npackage extra cleanup for key '{1}':\n\n
-{0} package extras with key '{1}' have been deleted.\n"""
-
 msg_filestore_cleanup_dryrun = """Filestore cleanup:
 ==================
 There are {0} filestore-entries that are not associated to any resource in the database which can probably be deleted.
@@ -224,7 +216,7 @@ def cleanup_resources(dryrun):
     """Clean up resources in the db.
 
     Remove resources that have the state 'deleted' from the database.
-    Also cleans their dependencies in resource_view and resource_revision.
+    Also cleans their dependencies in resource_view.
     """
     user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
     context = {"model": model, "session": model.Session, "user": user["name"]}
@@ -255,42 +247,6 @@ def cleanup_resources(dryrun):
                 result.get("filepaths"),
             )
         )
-
-
-@ogdch.command("cleanup_extras")
-@click.argument("key", metavar="KEY", required=True)
-@click.option(
-    "--dryrun",
-    is_flag=True,
-    required=False,
-    help="See what would happen on running this command without making any real changes",
-)
-def cleanup_extras(key, dryrun):
-    """Cleanup package extras.
-
-    Command for cleaning up the database after a key (field) has
-    been removed in the dataset schema: all records for this key
-    can then be deleted by running this command for the key.
-    """
-    if not key:
-        click.echo("Please provide a key for which extras should be cleaned.")
-        sys.exit(1)
-    user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
-    context = {"model": model, "session": model.Session, "user": user["name"]}
-    try:
-        logic.check_access("package_delete", context)
-    except logic.NotAuthorized:
-        click.echo("User is not authorized to perform this action.")
-        sys.exit(1)
-    result = logic.get_action("cleanup_package_extra")(
-        context, {"dryrun": dryrun, "key": key}
-    )
-    if dryrun:
-        click.echo(
-            msg_package_extra_cleanup_dryrun.format(result.get("count_deleted"), key)
-        )
-    else:
-        click.echo(msg_package_extra_cleanup.format(result.get("count_deleted"), key))
 
 
 @ogdch.command("cleanup_harvestjobs")

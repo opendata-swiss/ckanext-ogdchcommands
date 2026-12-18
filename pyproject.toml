@@ -1,7 +1,7 @@
 [project]
 name = "ckanext-ogdchcommands"
 version = "0.0.1"
-dynamic = ["dependencies", "optional-dependencies"]
+dynamic = ["optional-dependencies"]
 description = "Commands for opendata.swiss"
 authors = [
     {name = "Liip AG", email = "ogdch@liip.ch"}
@@ -37,7 +37,6 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.dynamic]
-dependencies = {file = ["requirements.txt"]}
 optional-dependencies = {dev = { file = ["dev-requirements.txt"] }}
 
 [tool.isort]
