@@ -5,6 +5,7 @@ import os
 import re
 
 import ckan.plugins.toolkit as tk
+import sqlalchemy as sa
 from ckan import model
 from ckan.common import config
 from ckan.logic import NotFound, ValidationError
@@ -19,6 +20,19 @@ DATA_IDENTIFIER = "data"
 RESULT_IDENTIFIER = "result"
 
 
+def _delete_where_in(table, column, ids):
+    """Delete all rows of `table` whose `column` is in `ids`.
+
+    Runs in the current session transaction; the caller commits.
+    """
+    if not ids:
+        return
+    stmt = sa.text(f"DELETE FROM {table} WHERE {column} IN :ids").bindparams(
+        sa.bindparam("ids", expanding=True)
+    )
+    model.Session.execute(stmt, {"ids": list(ids)})
+
+
 def ogdch_cleanup_harvestjobs(context, data_dict):
     """Clean up the database for harvest objects and related tables for all
     harvesting jobs except the most recent ones.
@@ -31,7 +45,6 @@ def ogdch_cleanup_harvestjobs(context, data_dict):
 
     # check access rights
     tk.check_access("harvest_sources_clear", context, data_dict)
-    model = context["model"]
 
     # get sources from data_dict
     if "harvest_source_id" in data_dict:
@@ -104,27 +117,20 @@ def ogdch_cleanup_harvestjobs(context, data_dict):
                 )
             )
 
-            # perform delete
-            sql = """begin;
-            delete from harvest_object_error
-            where harvest_object_id in ('{delete_objects_values}');
-            delete from harvest_object_extra
-            where harvest_object_id in ('{delete_objects_values}');
-            delete from harvest_object
-            where id in ('{delete_objects_values}');
-            delete from harvest_gather_error
-            where harvest_job_id in ('{delete_jobs_values}');
-            delete from harvest_job
-            where id in ('{delete_jobs_values}');
-            commit;
-            """.format(
-                delete_objects_values="','".join(delete_objects_ids),
-                delete_jobs_values="','".join(delete_jobs_ids),
-            )
-
-            # only execute the sql if it is not a dry run
+            # only delete if it is not a dry run
             if not dryrun:
-                model.Session.execute(sql)
+                _delete_where_in(
+                    "harvest_object_error", "harvest_object_id", delete_objects_ids
+                )
+                _delete_where_in(
+                    "harvest_object_extra", "harvest_object_id", delete_objects_ids
+                )
+                _delete_where_in("harvest_object", "id", delete_objects_ids)
+                _delete_where_in(
+                    "harvest_gather_error", "harvest_job_id", delete_jobs_ids
+                )
+                _delete_where_in("harvest_job", "id", delete_jobs_ids)
+                model.Session.commit()
 
                 # reindex after deletions
                 tk.get_action("harvest_source_reindex")(context, {"id": source.id})
@@ -175,21 +181,13 @@ def ogdch_cleanup_resources(context, data_dict):
     delete_resources_ids = [resource.id for resource in delete_resources]
     count = len(delete_resources_ids)
 
-    sql = """begin;
-    delete from resource_view
-    where resource_id in ('{delete_id_values}');
-    delete from resource_revision
-    where continuity_id in ('{delete_id_values}');
-    delete from resource
-    where id in ('{delete_id_values}');
-    commit;
-    """.format(delete_id_values="','".join(delete_resources_ids))
-
     if not dryrun:
-        model.Session.execute(sql)
+        _delete_where_in("resource_view", "resource_id", delete_resources_ids)
+        _delete_where_in("resource", "id", delete_resources_ids)
+        model.Session.commit()
         log.debug(
             "{} resources have been deleted together with their "
-            "dependencies: resource_revision and resource_view".format(count)
+            "resource views".format(count)
         )
 
     filepaths = []

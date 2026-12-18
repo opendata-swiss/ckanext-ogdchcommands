@@ -224,7 +224,7 @@ def cleanup_resources(dryrun):
     """Clean up resources in the db.
 
     Remove resources that have the state 'deleted' from the database.
-    Also cleans their dependencies in resource_view and resource_revision.
+    Also cleans their dependencies in resource_view.
     """
     user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
     context = {"model": model, "session": model.Session, "user": user["name"]}
