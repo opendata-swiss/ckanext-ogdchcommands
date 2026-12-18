@@ -246,7 +246,7 @@ def ogdch_cleanup_filestore(context, data_dict):
                     {
                         "filepath": relpath,
                         "resource_id": resource_id,
-                        "exception": e.message,
+                        "exception": str(e),
                     }
                 )
                 pass
