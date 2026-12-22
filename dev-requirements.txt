@@ -3,3 +3,4 @@
 black>=25.1.0
 flake8>=5.0.0
 isort>=6.0.1
+pytest>=8.0.0
