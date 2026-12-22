@@ -108,7 +108,7 @@ def publish_scheduled_datasets(dryrun):
         if data_dict:
             log_output += 'Private dataset: "%s" (%s) ... ' % (
                 data_dict.get("name"),
-                data_dict.get("scheduled"),
+                _scheduled_value(data_dict) or _scheduled_value(dataset),
             )
             if not dryrun:
                 data_dict["private"] = False
@@ -346,11 +346,22 @@ def clear_stale_harvestsources(timeframe_to_keep_harvested_datasets):
     )
 
 
+def _scheduled_value(dataset):
+    scheduled = dataset.get("scheduled")
+    if scheduled:
+        return scheduled
+    for extra in dataset.get("extras") or []:
+        if extra.get("key") == "scheduled":
+            return extra.get("value")
+    return None
+
+
 def _is_dataset_due_to_be_published(context, dataset):
+    scheduled = _scheduled_value(dataset)
     try:
-        issued_datetime = datetime.fromisoformat(dataset.get("scheduled"))
-    except:
-        issued_datetime = datetime.strptime(dataset.get("scheduled"), "%d.%m.%Y")
+        issued_datetime = datetime.fromisoformat(scheduled)
+    except Exception:
+        issued_datetime = datetime.strptime(scheduled, "%d.%m.%Y")
     if issued_datetime.date() <= datetime.today().date():
         return logic.get_action("package_show")(context, {"id": dataset.get("id")})
     else:
