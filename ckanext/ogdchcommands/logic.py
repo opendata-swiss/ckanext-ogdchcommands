@@ -8,6 +8,7 @@ import ckan.plugins.toolkit as tk
 from ckan import model
 from ckan.common import config
 from ckan.logic import NotFound, ValidationError
+from sqlalchemy import text
 
 from ckanext.harvest.model import HarvestJob, HarvestObject, HarvestSource
 
@@ -31,7 +32,6 @@ def ogdch_cleanup_harvestjobs(context, data_dict):
 
     # check access rights
     tk.check_access("harvest_sources_clear", context, data_dict)
-    model = context["model"]
 
     # get sources from data_dict
     if "harvest_source_id" in data_dict:
@@ -124,7 +124,7 @@ def ogdch_cleanup_harvestjobs(context, data_dict):
 
             # only execute the sql if it is not a dry run
             if not dryrun:
-                model.Session.execute(sql)
+                model.Session.execute(text(sql))
 
                 # reindex after deletions
                 tk.get_action("harvest_source_reindex")(context, {"id": source.id})
@@ -178,8 +178,6 @@ def ogdch_cleanup_resources(context, data_dict):
     sql = """begin;
     delete from resource_view
     where resource_id in ('{delete_id_values}');
-    delete from resource_revision
-    where continuity_id in ('{delete_id_values}');
     delete from resource
     where id in ('{delete_id_values}');
     commit;
@@ -188,7 +186,7 @@ def ogdch_cleanup_resources(context, data_dict):
     )
 
     if not dryrun:
-        model.Session.execute(sql)
+        model.Session.execute(text(sql))
         log.debug(
             "{} resources have been deleted together with their "
             "dependencies: resource_revision and resource_view".format(count)
@@ -275,32 +273,25 @@ def ogdch_cleanup_filestore(context, data_dict):
 
 def cleanup_package_extra(context, data_dict):
     """
-    cleans up package_extra table for a given key
+    Remove a given extras key from Package.extras JSONB storage.
     """
     dryrun = data_dict.get("dryrun")
     key = data_dict.get("key")
     tk.check_access("package_delete", context, data_dict)
-    delete_package_extras = (
-        model.Session.query(model.PackageExtra)
-        .filter(model.PackageExtra.key == key)
+    packages = (
+        model.Session.query(model.Package)
+        .filter(model.Package.extras.has_key(key))  # noqa: W601
         .all()
     )
-    delete_package_extra_ids = [extra.id for extra in delete_package_extras]
-    count = len(delete_package_extra_ids)
-
-    sql = """begin;
-    delete from package_extra_revision
-    where continuity_id in ('{delete_id_values}');
-    delete from package_extra
-    where id in  ('{delete_id_values}');
-    commit;
-    """.format(
-        delete_id_values="','".join(delete_package_extra_ids)
-    )
+    count = len(packages)
 
     if not dryrun:
-        model.Session.execute(sql)
-        log.debug("{} package_extras have been deleted".format(count))
+        for package in packages:
+            extras = dict(package.extras or {})
+            extras.pop(key, None)
+            package.extras = extras
+        model.Session.commit()
+        log.debug("{} package extras have been deleted".format(count))
     return {
         "count_deleted": count,
         "dryrun": dryrun,
