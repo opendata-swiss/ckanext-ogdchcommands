@@ -8,9 +8,10 @@ CKAN extension for DCAT-AP Switzerland. This extension provides two CKAN plugins
 
 ## Requirements
 
-- CKAN 2.10+
+- CKAN 2.12+
 - ckanext-switzerland-ng
 - ckanext-harvest
+- the CKAN `activity` plugin, for `ogdch_latest_dataset_activities`
 
 ## `ogdch_cmd` Commands
 
@@ -76,7 +77,8 @@ ckan ogdch add_users_to_groups
 ```
 
 ### Command to publish private datasets that have a scheduled date
-This command will look for private datasets that have the `scheduled`-field set and will publish it if it is due.
+This command will look for private datasets that have the `scheduled` field set and will publish them if they are due.
+The value can be a dataset field or an extra with the key `scheduled`. Dates can be ISO (`YYYY-MM-DD`) or Swiss (`DD.MM.YYYY`).
 
 ```bash
 ckan ogdch publish_scheduled_datasets [--dryrun]
@@ -145,3 +147,15 @@ do:
     git clone https://github.com/opendata-swiss/ckanext-ogdchcommands.git
     cd ckanext-ogdchcommands
     pip install .[dev]
+
+## Running the Tests
+
+Install `ckanext-harvest`, then initialize the test database and run pytest:
+
+```bash
+pip install -e git+https://github.com/ckan/ckanext-harvest.git#egg=ckanext-harvest
+ckan -c test.ini db init
+ckan -c test.ini db upgrade -p harvest
+ckan -c test.ini db upgrade -p activity
+pytest --ckan-ini=test.ini --disable-warnings ckanext/ogdchcommands/tests
+```
