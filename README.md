@@ -23,8 +23,9 @@ ckan ogdch [command] --help
 
 ### Command to clean up the datastore database
 [Datastore currently does not delete tables](https://github.com/ckan/ckan/issues/3422) when the corresponding resource
-is deleted. This command finds these orphaned tables and deletes its rows to free the space in the database.
-It is meant to be run regularly by a cronjob.
+is deleted. This command finds these orphaned tables and drops them to free the space in the database.
+It is meant to be run regularly by a cronjob. It exits with an error if it cannot list the DataStore tables; a table
+that cannot be dropped is reported and skipped.
 
 ```bash
 ckan ogdch cleanup_datastore
