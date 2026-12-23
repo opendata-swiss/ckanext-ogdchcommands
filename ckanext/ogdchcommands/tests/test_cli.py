@@ -1,10 +1,13 @@
 import uuid
 from datetime import datetime, timedelta
 
+import ckan.model as model
 import pytest
 from ckan.tests import factories, helpers
 from click.testing import CliRunner
+from sqlalchemy import text
 
+from ckanext.datastore.backend import DatastoreBackend
 from ckanext.ogdchcommands import cli
 from ckanext.ogdchcommands.cli import _is_dataset_due_to_be_published, ogdch
 
@@ -87,11 +90,58 @@ class TestCli:
         assert result.exit_code == 0
         assert "There are 1 resources in status 'deleted'" in result.output
 
+    @pytest.mark.usefixtures("clean_datastore")
+    def test_cleanup_datastore_empties_tables_without_a_resource(self):
+        kept = factories.Resource(package_id=factories.Dataset()["id"])
+        orphan = factories.Resource(package_id=factories.Dataset()["id"])
+        sysadmin = factories.Sysadmin()
+        for resource in (kept, orphan):
+            helpers.call_action(
+                "datastore_create",
+                context={"user": sysadmin["name"]},
+                resource_id=resource["id"],
+                force=True,
+                fields=[{"id": "value", "type": "text"}],
+                records=[{"value": "a"}, {"value": "b"}],
+            )
+        for table in ("resource_view", "resource"):
+            column = "resource_id" if table == "resource_view" else "id"
+            model.Session.execute(
+                text("DELETE FROM {} WHERE {} = :id".format(table, column)),
+                {"id": orphan["id"]},
+            )
+        model.Session.commit()
+        model.Session.remove()
+
+        result = CliRunner().invoke(ogdch, ["cleanup_datastore"])
+
+        assert result.exit_code == 0, result.output
+        assert "Resource '{}' *not* found".format(orphan["id"]) in result.output
+        assert "Dropped 1 tables" in result.output
+        table_names = DatastoreBackend.get_active_backend().get_all_ids()
+        assert kept["id"] in table_names
+        assert orphan["id"] not in table_names
+
+    def test_cleanup_datastore_exits_with_an_error_when_gathering_fails(
+        self, monkeypatch
+    ):
+        def fail(context):
+            raise RuntimeError("datastore unavailable")
+
+        monkeypatch.setattr(cli, "_get_orphaned_datastore_tables", fail)
+
+        result = CliRunner().invoke(ogdch, ["cleanup_datastore"])
+
+        assert result.exit_code == 1
+        assert "Error while gathering resources: datastore unavailable" in (
+            result.output
+        )
+
     def test_cleanup_datastore_continues_after_a_failed_delete(self, monkeypatch):
         monkeypatch.setattr(
             cli,
-            "_get_datastore_table_page",
-            lambda context, offset=0: (["missing-1", "missing-2"], False),
+            "_get_orphaned_datastore_tables",
+            lambda context: ["missing-1", "missing-2"],
         )
 
         result = CliRunner().invoke(ogdch, ["cleanup_datastore"])
@@ -99,7 +149,7 @@ class TestCli:
         assert result.exit_code == 0, result.output
         assert "Error while deleting datastore resource missing-1" in result.output
         assert "Error while deleting datastore resource missing-2" in result.output
-        assert "Deleted content of 0 tables" in result.output
+        assert "Dropped 0 tables" in result.output
 
     def test_cleanup_filestore_orphans_only_deletes_orphaned_resource_files(
         self, tmp_path, ckan_config, monkeypatch
