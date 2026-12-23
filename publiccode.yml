@@ -36,7 +36,6 @@ description:
       - cleanup datastore entries for resources that no longer exist
       - cleanup resources that are marked as 'deleted'
       - cleanup filestore entries for resources that no longer exist
-      - remove obsolete dataset metadata keys from package_extra and package_extra_revision e.g. after migrations
       - clean up harvest jobs and harvest objects by retaining only the most recent runs (optionally per source)
       - publish scheduled datasets
       - remove datasets, jobs and objects for harvest sources that have been inactive beyond a configurable threshold

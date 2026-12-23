@@ -8,9 +8,10 @@ CKAN extension for DCAT-AP Switzerland. This extension provides two CKAN plugins
 
 ## Requirements
 
-- CKAN 2.10+
+- CKAN 2.12+
 - ckanext-switzerland-ng
 - ckanext-harvest
+- the CKAN `activity` plugin, for `ogdch_latest_dataset_activities`
 
 ## `ogdch_cmd` Commands
 
@@ -22,8 +23,9 @@ ckan ogdch [command] --help
 
 ### Command to clean up the datastore database
 [Datastore currently does not delete tables](https://github.com/ckan/ckan/issues/3422) when the corresponding resource
-is deleted. This command finds these orphaned tables and deletes its rows to free the space in the database.
-It is meant to be run regularly by a cronjob.
+is deleted. This command finds these orphaned tables and drops them to free the space in the database.
+It is meant to be run regularly by a cronjob. It exits with an error if it cannot list the DataStore tables; a table
+that cannot be dropped is reported and skipped.
 
 ```bash
 ckan ogdch cleanup_datastore
@@ -42,6 +44,11 @@ ckan ogdch cleanup_resources
 ```
 
 ### Command to cleanup resource-files from the filestore
+**Deprecated:** use [`cleanup_filestore_orphans`](#command-to-clean-up-orphaned-files-in-the-resource-storage) instead.
+This command walks the whole of `ckan.storage_path` rather than only its `resources` folder, so it treats other uploads
+and every resource file as orphaned. It also reads the storage path when the module is imported, so it misses a storage
+path that is set later (e.g. by ckanext-envvars).
+
 When a resource gets deleted will be marked as deleted in the database and also its associated file in the CKAN
 FileStore won't be deleted. This command finds these orphaned files by checking whether their corresponding resource
 still exists.
@@ -52,14 +59,14 @@ It is meant to be run regularly by a cronjob. It also comes with a dryrun option
 ckan ogdch cleanup_filestore
 ```
 
-### Command to clean up the package extra table
-When a key is no longer needed in the package_extra table, since it is no longer part of the dataset,
-then after the data have been migrated that old key can be removed from the package_extra table 
-and from the dependent table package_extra_revision.
-The command comes with a dryrun option.
+### Command to clean up orphaned files in the resource storage
+Replaces `cleanup_filestore`. It only looks at the `resources` folder of `ckan.storage_path`, which is where CKAN stores
+uploaded resource files. It deletes files whose resource no longer exists, then removes directories left empty. Other
+uploads, such as group images, are not touched. It is meant to be run regularly by a cronjob. It also comes with a
+dryrun option.
 
 ```bash
-ckan ogdch cleanup_extras publishers --dryrun
+ckan ogdch cleanup_filestore_orphans [--dryrun]
 ```
 
 ### Command to clean up the harvest jobs
@@ -86,7 +93,8 @@ ckan ogdch add_users_to_groups
 ```
 
 ### Command to publish private datasets that have a scheduled date
-This command will look for private datasets that have the `scheduled`-field set and will publish it if it is due.
+This command will look for private datasets that have the `scheduled` field set and will publish them if they are due.
+The value can be a dataset field or an extra with the key `scheduled`. Dates can be ISO (`YYYY-MM-DD`) or Swiss (`DD.MM.YYYY`).
 
 ```bash
 ckan ogdch publish_scheduled_datasets [--dryrun]
@@ -155,3 +163,15 @@ do:
     git clone https://github.com/opendata-swiss/ckanext-ogdchcommands.git
     cd ckanext-ogdchcommands
     pip install .[dev]
+
+## Running the Tests
+
+Install `ckanext-harvest`, then initialize the test database and run pytest:
+
+```bash
+pip install -e git+https://github.com/ckan/ckanext-harvest.git#egg=ckanext-harvest
+ckan -c test.ini db init
+ckan -c test.ini db upgrade -p harvest
+ckan -c test.ini db upgrade -p activity
+pytest --ckan-ini=test.ini --disable-warnings ckanext/ogdchcommands/tests
+```

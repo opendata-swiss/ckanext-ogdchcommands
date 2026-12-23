@@ -1,4 +1,4 @@
-import itertools
+import os
 import sys
 import traceback
 from datetime import datetime
@@ -6,6 +6,9 @@ from datetime import datetime
 import ckan.logic as logic
 import ckan.model as model
 import click
+from ckan.lib.uploader import get_storage_path
+
+from ckanext.datastore.backend import DatastoreBackend
 
 msg_resource_cleanup_dryrun = """Resources cleanup:
 ==================
@@ -18,14 +21,6 @@ again without the option --dryrun!"""
 msg_resource_cleanup = """Resources cleanup:
 ==================
 {} resources in status 'deleted' have been deleted."""
-
-msg_package_extra_cleanup_dryrun = """\npackage extra cleanup for key '{1}':\n\n
-There are {0} package extras with key '{1}'.
-If you want to delete them, run this command
-again without the option --dryrun!\n"""
-
-msg_package_extra_cleanup = """\npackage extra cleanup for key '{1}':\n\n
-{0} package extras with key '{1}' have been deleted.\n"""
 
 msg_filestore_cleanup_dryrun = """Filestore cleanup:
 ==================
@@ -116,7 +111,7 @@ def publish_scheduled_datasets(dryrun):
         if data_dict:
             log_output += 'Private dataset: "%s" (%s) ... ' % (
                 data_dict.get("name"),
-                data_dict.get("scheduled"),
+                _scheduled_value(data_dict) or _scheduled_value(dataset),
             )
             if not dryrun:
                 data_dict["private"] = False
@@ -151,32 +146,33 @@ def cleanup_datastore():
         click.echo("User is not authorized to perform this action.")
         sys.exit(1)
 
-    # query datastore to get all resources from the _table_metadata
-    resource_id_list = []
     try:
-        for offset in itertools.count(start=0, step=100):
-            click.echo("Load metadata records from datastore (offset: %s)" % offset)
-            record_list, has_next_page = _get_datastore_table_page(context, offset)
-            resource_id_list.extend(record_list)
-            if not has_next_page:
-                break
+        resource_id_list = _get_orphaned_datastore_tables(context)
     except Exception as e:
         click.echo(
             "Error while gathering resources: %s / %s"
             % (str(e), traceback.format_exc())
         )
+        sys.exit(1)
 
-    # delete the rows of the orphaned datastore tables
+    # drop the orphaned datastore tables
+    backend = DatastoreBackend.get_active_backend()
     delete_count = 0
     for resource_id in resource_id_list:
-        logic.check_access("datastore_delete", context)
-        logic.get_action("datastore_delete")(
-            context, {"resource_id": resource_id, "force": True}
-        )
-        click.echo("Table '%s' deleted (not dropped)" % resource_id)
-        delete_count += 1
+        try:
+            # Since CKAN 2.12, datastore_delete fails with NotFound when the
+            # resource no longer exists, so drop the table via the backend.
+            backend.delete({}, {"resource_id": resource_id})
+            click.echo("Table '%s' dropped" % resource_id)
+            delete_count += 1
+        except Exception as e:
+            click.echo(
+                "Error while deleting datastore resource %s: %s / %s"
+                % (resource_id, str(e), traceback.format_exc())
+            )
+            continue
 
-    click.echo("Deleted content of %s tables" % delete_count)
+    click.echo("Dropped %s tables" % delete_count)
 
 
 @ogdch.command("cleanup_filestore")
@@ -187,10 +183,14 @@ def cleanup_datastore():
     help="See what would happen on running this command without making any real changes",
 )
 def cleanup_filestore(dryrun):
-    """Cleanup filestore
+    """Deprecated: use cleanup_filestore_orphans instead.
 
     Delete filestore files that are no longer associated with a resource.
     """
+    click.echo(
+        "Warning: cleanup_filestore is deprecated, "
+        "use cleanup_filestore_orphans instead.\n"
+    )
     user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
     context = {"model": model, "session": model.Session, "user": user["name"]}
     result = logic.get_action("ogdch_cleanup_filestore")(
@@ -213,6 +213,44 @@ def cleanup_filestore(dryrun):
         )
 
 
+@ogdch.command("cleanup_filestore_orphans")
+@click.option(
+    "--dryrun",
+    is_flag=True,
+    required=False,
+    help="See what would happen on running this command without making any real changes",
+)
+def cleanup_filestore_orphans(dryrun):
+    """Delete resource files whose resource no longer exists.
+
+    Only looks at the resources folder of the storage path, and also removes
+    directories left empty by the deletion.
+    """
+    resource_path = _get_resource_storage_path()
+
+    click.echo("\nClean up file storage at {}:\n".format(resource_path))
+
+    user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
+    context = {"model": model, "session": model.Session, "user": user["name"]}
+    try:
+        logic.check_access("datastore_delete", context)
+        logic.check_access("resource_show", context)
+    except logic.NotAuthorized:
+        click.echo("User is not authorized to perform this action.")
+        sys.exit(1)
+
+    files_to_keep, files_to_delete = _cleanup_storage_files(
+        context, resource_path, dryrun
+    )
+    _delete_orphaned_storage_directories(resource_path, files_to_delete, dryrun)
+    click.echo("{} Files are remaining in storage".format(len(files_to_keep)))
+    if dryrun:
+        click.echo(
+            "\nThis has been a dry run: if you want to perform these changes, "
+            "run this again without the option --dryrun!"
+        )
+
+
 @ogdch.command("cleanup_resources")
 @click.option(
     "--dryrun",
@@ -224,7 +262,7 @@ def cleanup_resources(dryrun):
     """Clean up resources in the db.
 
     Remove resources that have the state 'deleted' from the database.
-    Also cleans their dependencies in resource_view and resource_revision.
+    Also cleans their dependencies in resource_view.
     """
     user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
     context = {"model": model, "session": model.Session, "user": user["name"]}
@@ -255,42 +293,6 @@ def cleanup_resources(dryrun):
                 result.get("filepaths"),
             )
         )
-
-
-@ogdch.command("cleanup_extras")
-@click.argument("key", metavar="KEY", required=True)
-@click.option(
-    "--dryrun",
-    is_flag=True,
-    required=False,
-    help="See what would happen on running this command without making any real changes",
-)
-def cleanup_extras(key, dryrun):
-    """Cleanup package extras.
-
-    Command for cleaning up the database after a key (field) has
-    been removed in the dataset schema: all records for this key
-    can then be deleted by running this command for the key.
-    """
-    if not key:
-        click.echo("Please provide a key for which extras should be cleaned.")
-        sys.exit(1)
-    user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
-    context = {"model": model, "session": model.Session, "user": user["name"]}
-    try:
-        logic.check_access("package_delete", context)
-    except logic.NotAuthorized:
-        click.echo("User is not authorized to perform this action.")
-        sys.exit(1)
-    result = logic.get_action("cleanup_package_extra")(
-        context, {"dryrun": dryrun, "key": key}
-    )
-    if dryrun:
-        click.echo(
-            msg_package_extra_cleanup_dryrun.format(result.get("count_deleted"), key)
-        )
-    else:
-        click.echo(msg_package_extra_cleanup.format(result.get("count_deleted"), key))
 
 
 @ogdch.command("cleanup_harvestjobs")
@@ -390,48 +392,127 @@ def clear_stale_harvestsources(timeframe_to_keep_harvested_datasets):
     )
 
 
+def _scheduled_value(dataset):
+    scheduled = dataset.get("scheduled")
+    if scheduled:
+        return scheduled
+    for extra in dataset.get("extras") or []:
+        if extra.get("key") == "scheduled":
+            return extra.get("value")
+    return None
+
+
 def _is_dataset_due_to_be_published(context, dataset):
+    scheduled = _scheduled_value(dataset)
     try:
-        issued_datetime = datetime.fromisoformat(dataset.get("scheduled"))
-    except:
-        issued_datetime = datetime.strptime(dataset.get("scheduled"), "%d.%m.%Y")
+        issued_datetime = datetime.fromisoformat(scheduled)
+    except Exception:
+        issued_datetime = datetime.strptime(scheduled, "%d.%m.%Y")
     if issued_datetime.date() <= datetime.today().date():
         return logic.get_action("package_show")(context, {"id": dataset.get("id")})
     else:
         return None
 
 
-def _get_datastore_table_page(context, offset=0):
-    # query datastore to get all resources from the _table_metadata
-    result = logic.get_action("datastore_search")(
-        context, {"resource_id": "_table_metadata", "offset": offset}
-    )
+def _get_orphaned_datastore_tables(context):
+    # CKAN 2.12 only allows datastore_search on _table_metadata when it is
+    # listed in ckan.datastore.public_table_search, so ask the backend instead.
+    table_names = DatastoreBackend.get_active_backend().get_all_ids()
+    click.echo("Found %s tables in the datastore" % len(table_names))
 
     resource_id_list = []
-    for record in result["records"]:
+    for name in table_names:
         try:
-            # ignore 'alias' records
-            if record["alias_of"]:
-                continue
-
             logic.check_access("resource_show", context)
-            logic.get_action("resource_show")(context, {"id": record["name"]})
-            click.echo("Resource '%s' found" % record["name"])
+            logic.get_action("resource_show")(context, {"id": name})
+            click.echo("Resource '%s' found" % name)
         except logic.NotFound:
-            resource_id_list.append(record["name"])
-            click.echo("Resource '%s' *not* found" % record["name"])
+            resource_id_list.append(name)
+            click.echo("Resource '%s' *not* found" % name)
         except logic.NotAuthorized:
             click.echo("User is not authorized to perform this action.")
         # Temporary workaround to enable cleaning up the datastore despite
         # a dataset that causes a validation error on serialising to dict
         except Exception as e:
-            click.echo("Error while handling record %s: %s" % (record, str(e)))
+            click.echo("Error while handling table %s: %s" % (name, str(e)))
             continue
 
-    # are there more records?
-    has_next_page = len(result["records"]) > 0
+    return resource_id_list
 
-    return resource_id_list, has_next_page
+
+def _cleanup_storage_files(context, resource_path, dryrun=False):
+    files_to_delete = []
+    files_to_keep = []
+    for root, dirs, files in os.walk(resource_path, topdown=True):
+        if files:
+            for file in files:
+                resource_id = "".join(root.split("/")[-2:]) + file
+                file_path = os.path.join(root, file)
+                try:
+                    logic.check_access("resource_show", context)
+                    logic.get_action("resource_show")(context, {"id": resource_id})
+                    files_to_keep.append(file_path)
+                except logic.NotFound:
+                    files_to_delete.append(file_path)
+                except logic.NotAuthorized:
+                    click.echo("User is not authorized to perform this action.")
+                    sys.exit(1)
+                except (KeyError, AttributeError) as e:
+                    raise RuntimeError(
+                        "Error while handling record {}: {}".format(resource_id, str(e))
+                    )
+    click.echo("{} files will be deleted:".format(len(files_to_delete)))
+    for file_path in files_to_delete:
+        if dryrun:
+            click.echo("- would delete: {}".format(file_path))
+        else:
+            os.remove(file_path)
+            click.echo("- deleted: {}".format(file_path))
+    return files_to_keep, files_to_delete
+
+
+def _get_resource_storage_path():
+    """get resource storage path"""
+    try:
+        storage_path = get_storage_path()
+    except Exception as e:
+        click.echo(
+            "Error occurred while getting storage path configuration: {}".format(e)
+        )
+        sys.exit(1)
+    else:
+        return os.path.join(storage_path, "resources")
+
+
+def _delete_orphaned_storage_directories(resource_path, deleted_files, dryrun=False):
+    """delete orphaned storage directories"""
+    # On a dry run the orphaned files still exist, so count them as removed.
+    deleted_files = set(deleted_files)
+    dirs_to_delete = []
+    for dir in os.listdir(resource_path):
+        dir_path = os.path.join(resource_path, dir)
+        subdirs = os.listdir(dir_path)
+        dir_empty = True
+        for subdir in subdirs:
+            subdir_path = os.path.join(dir_path, subdir)
+            remaining = [
+                f
+                for f in os.listdir(subdir_path)
+                if os.path.join(subdir_path, f) not in deleted_files
+            ]
+            if not remaining:
+                dirs_to_delete.append(subdir_path)
+            else:
+                dir_empty = False
+        if dir_empty:
+            dirs_to_delete.append(dir_path)
+    click.echo("{} directories will be deleted:".format(len(dirs_to_delete)))
+    for dir_path in dirs_to_delete:
+        if dryrun:
+            click.echo("- would delete {}".format(dir_path))
+        else:
+            os.rmdir(dir_path)
+            click.echo("- deleted {}".format(dir_path))
 
 
 def _print_clean_harvestjobs_result(result, data_dict):
