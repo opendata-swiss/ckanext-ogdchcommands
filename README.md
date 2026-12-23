@@ -53,6 +53,15 @@ It is meant to be run regularly by a cronjob. It also comes with a dryrun option
 ckan ogdch cleanup_filestore
 ```
 
+### Command to clean up orphaned files in the resource storage
+Like `cleanup_filestore`, but only looks at the `resources` folder of `ckan.storage_path`, which is where CKAN stores
+uploaded resource files. It deletes files whose resource no longer exists, then removes directories left empty. Other
+uploads, such as group images, are not touched. It is meant to be run regularly by a cronjob and has no dryrun option.
+
+```bash
+ckan ogdch cleanup_filestore_orphans
+```
+
 ### Command to clean up the harvest jobs
 This commands deletes the harvest jobs and objects per source and overall leaving only the latest n, where n and the
 source are optional arguments. The command is supposed to be used in a cron job to provide for a regular cleanup of
