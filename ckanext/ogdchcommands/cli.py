@@ -181,10 +181,14 @@ def cleanup_datastore():
     help="See what would happen on running this command without making any real changes",
 )
 def cleanup_filestore(dryrun):
-    """Cleanup filestore
+    """Deprecated: use cleanup_filestore_orphans instead.
 
     Delete filestore files that are no longer associated with a resource.
     """
+    click.echo(
+        "Warning: cleanup_filestore is deprecated, "
+        "use cleanup_filestore_orphans instead.\n"
+    )
     user = logic.get_action("get_site_user")({"ignore_auth": True}, {})
     context = {"model": model, "session": model.Session, "user": user["name"]}
     result = logic.get_action("ogdch_cleanup_filestore")(
@@ -208,7 +212,13 @@ def cleanup_filestore(dryrun):
 
 
 @ogdch.command("cleanup_filestore_orphans")
-def cleanup_filestore_orphans():
+@click.option(
+    "--dryrun",
+    is_flag=True,
+    required=False,
+    help="See what would happen on running this command without making any real changes",
+)
+def cleanup_filestore_orphans(dryrun):
     """Delete resource files whose resource no longer exists.
 
     Only looks at the resources folder of the storage path, and also removes
@@ -227,9 +237,16 @@ def cleanup_filestore_orphans():
         click.echo("User is not authorized to perform this action.")
         sys.exit(1)
 
-    files_to_keep = _cleanup_storage_files(context, resource_path)
-    _delete_orphaned_storage_directories(resource_path)
+    files_to_keep, files_to_delete = _cleanup_storage_files(
+        context, resource_path, dryrun
+    )
+    _delete_orphaned_storage_directories(resource_path, files_to_delete, dryrun)
     click.echo("{} Files are remaining in storage".format(len(files_to_keep)))
+    if dryrun:
+        click.echo(
+            "\nThis has been a dry run: if you want to perform these changes, "
+            "run this again without the option --dryrun!"
+        )
 
 
 @ogdch.command("cleanup_resources")
@@ -428,7 +445,7 @@ def _get_datastore_table_page(context, offset=0):
     return resource_id_list, has_next_page
 
 
-def _cleanup_storage_files(context, resource_path):
+def _cleanup_storage_files(context, resource_path, dryrun=False):
     files_to_delete = []
     files_to_keep = []
     for root, dirs, files in os.walk(resource_path, topdown=True):
@@ -451,9 +468,12 @@ def _cleanup_storage_files(context, resource_path):
                     )
     click.echo("{} files will be deleted:".format(len(files_to_delete)))
     for file_path in files_to_delete:
-        os.remove(file_path)
-        click.echo("- deleted: {}".format(file_path))
-    return files_to_keep
+        if dryrun:
+            click.echo("- would delete: {}".format(file_path))
+        else:
+            os.remove(file_path)
+            click.echo("- deleted: {}".format(file_path))
+    return files_to_keep, files_to_delete
 
 
 def _get_resource_storage_path():
@@ -469,8 +489,10 @@ def _get_resource_storage_path():
         return os.path.join(storage_path, "resources")
 
 
-def _delete_orphaned_storage_directories(resource_path):
+def _delete_orphaned_storage_directories(resource_path, deleted_files, dryrun=False):
     """delete orphaned storage directories"""
+    # On a dry run the orphaned files still exist, so count them as removed.
+    deleted_files = set(deleted_files)
     dirs_to_delete = []
     for dir in os.listdir(resource_path):
         dir_path = os.path.join(resource_path, dir)
@@ -478,7 +500,12 @@ def _delete_orphaned_storage_directories(resource_path):
         dir_empty = True
         for subdir in subdirs:
             subdir_path = os.path.join(dir_path, subdir)
-            if not os.listdir(subdir_path):
+            remaining = [
+                f
+                for f in os.listdir(subdir_path)
+                if os.path.join(subdir_path, f) not in deleted_files
+            ]
+            if not remaining:
                 dirs_to_delete.append(subdir_path)
             else:
                 dir_empty = False
@@ -486,8 +513,11 @@ def _delete_orphaned_storage_directories(resource_path):
             dirs_to_delete.append(dir_path)
     click.echo("{} directories will be deleted:".format(len(dirs_to_delete)))
     for dir_path in dirs_to_delete:
-        os.rmdir(dir_path)
-        click.echo("- deleted {}".format(dir_path))
+        if dryrun:
+            click.echo("- would delete {}".format(dir_path))
+        else:
+            os.rmdir(dir_path)
+            click.echo("- deleted {}".format(dir_path))
 
 
 def _print_clean_harvestjobs_result(result, data_dict):

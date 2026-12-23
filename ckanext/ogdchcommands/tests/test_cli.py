@@ -106,6 +106,17 @@ class TestCli:
         upload.parent.mkdir(parents=True)
         upload.write_text("logo")
 
+        result = CliRunner().invoke(ogdch, ["cleanup_filestore_orphans", "--dryrun"])
+
+        assert result.exit_code == 0, result.output
+        assert orphan.exists()
+        assert "- would delete: {}".format(orphan) in result.output
+        assert (
+            "- would delete {}".format(tmp_path / "resources" / orphan_id[:3])
+            in result.output
+        )
+        assert "dry run" in result.output
+
         result = CliRunner().invoke(ogdch, ["cleanup_filestore_orphans"])
 
         assert result.exit_code == 0, result.output
