@@ -163,12 +163,19 @@ def cleanup_datastore():
     # delete the rows of the orphaned datastore tables
     delete_count = 0
     for resource_id in resource_id_list:
-        logic.check_access("datastore_delete", context)
-        logic.get_action("datastore_delete")(
-            context, {"resource_id": resource_id, "force": True}
-        )
-        click.echo("Table '%s' deleted (not dropped)" % resource_id)
-        delete_count += 1
+        try:
+            logic.check_access("datastore_delete", context)
+            logic.get_action("datastore_delete")(
+                context, {"resource_id": resource_id, "force": True}
+            )
+            click.echo("Table '%s' deleted (not dropped)" % resource_id)
+            delete_count += 1
+        except Exception as e:
+            click.echo(
+                "Error while deleting datastore resource %s: %s / %s"
+                % (resource_id, str(e), traceback.format_exc())
+            )
+            continue
 
     click.echo("Deleted content of %s tables" % delete_count)
 

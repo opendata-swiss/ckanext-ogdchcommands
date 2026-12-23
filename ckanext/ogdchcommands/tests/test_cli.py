@@ -5,6 +5,7 @@ import pytest
 from ckan.tests import factories, helpers
 from click.testing import CliRunner
 
+from ckanext.ogdchcommands import cli
 from ckanext.ogdchcommands.cli import _is_dataset_due_to_be_published, ogdch
 
 
@@ -85,6 +86,20 @@ class TestCli:
         result = CliRunner().invoke(ogdch, ["cleanup_resources", "--dryrun"])
         assert result.exit_code == 0
         assert "There are 1 resources in status 'deleted'" in result.output
+
+    def test_cleanup_datastore_continues_after_a_failed_delete(self, monkeypatch):
+        monkeypatch.setattr(
+            cli,
+            "_get_datastore_table_page",
+            lambda context, offset=0: (["missing-1", "missing-2"], False),
+        )
+
+        result = CliRunner().invoke(ogdch, ["cleanup_datastore"])
+
+        assert result.exit_code == 0, result.output
+        assert "Error while deleting datastore resource missing-1" in result.output
+        assert "Error while deleting datastore resource missing-2" in result.output
+        assert "Deleted content of 0 tables" in result.output
 
     def test_cleanup_filestore_orphans_only_deletes_orphaned_resource_files(
         self, tmp_path, ckan_config, monkeypatch
