@@ -1,9 +1,11 @@
+import uuid
 from datetime import datetime, timedelta
 
 import pytest
 from ckan.tests import factories, helpers
 from click.testing import CliRunner
 
+from ckanext.ogdchcommands import cli
 from ckanext.ogdchcommands.cli import _is_dataset_due_to_be_published, ogdch
 
 
@@ -19,6 +21,7 @@ class TestCli:
             "add_users_to_groups",
             "cleanup_datastore",
             "cleanup_filestore",
+            "cleanup_filestore_orphans",
             "cleanup_harvestjobs",
             "cleanup_resources",
             "clear_stale_harvestsources",
@@ -83,3 +86,57 @@ class TestCli:
         result = CliRunner().invoke(ogdch, ["cleanup_resources", "--dryrun"])
         assert result.exit_code == 0
         assert "There are 1 resources in status 'deleted'" in result.output
+
+    def test_cleanup_datastore_continues_after_a_failed_delete(self, monkeypatch):
+        monkeypatch.setattr(
+            cli,
+            "_get_datastore_table_page",
+            lambda context, offset=0: (["missing-1", "missing-2"], False),
+        )
+
+        result = CliRunner().invoke(ogdch, ["cleanup_datastore"])
+
+        assert result.exit_code == 0, result.output
+        assert "Error while deleting datastore resource missing-1" in result.output
+        assert "Error while deleting datastore resource missing-2" in result.output
+        assert "Deleted content of 0 tables" in result.output
+
+    def test_cleanup_filestore_orphans_only_deletes_orphaned_resource_files(
+        self, tmp_path, ckan_config, monkeypatch
+    ):
+        monkeypatch.setitem(ckan_config, "ckan.storage_path", str(tmp_path))
+        resource = factories.Resource(package_id=factories.Dataset()["id"])
+        orphan_id = str(uuid.uuid4())
+
+        def resource_file(resource_id):
+            path = tmp_path / "resources" / resource_id[:3] / resource_id[3:6]
+            path.mkdir(parents=True, exist_ok=True)
+            return path / resource_id[6:]
+
+        kept = resource_file(resource["id"])
+        kept.write_text("kept")
+        orphan = resource_file(orphan_id)
+        orphan.write_text("orphan")
+        upload = tmp_path / "storage" / "uploads" / "group" / "logo.png"
+        upload.parent.mkdir(parents=True)
+        upload.write_text("logo")
+
+        result = CliRunner().invoke(ogdch, ["cleanup_filestore_orphans", "--dryrun"])
+
+        assert result.exit_code == 0, result.output
+        assert orphan.exists()
+        assert "- would delete: {}".format(orphan) in result.output
+        assert (
+            "- would delete {}".format(tmp_path / "resources" / orphan_id[:3])
+            in result.output
+        )
+        assert "dry run" in result.output
+
+        result = CliRunner().invoke(ogdch, ["cleanup_filestore_orphans"])
+
+        assert result.exit_code == 0, result.output
+        assert kept.exists()
+        assert upload.exists()
+        assert not orphan.exists()
+        assert not (tmp_path / "resources" / orphan_id[:3]).exists()
+        assert "1 Files are remaining in storage" in result.output

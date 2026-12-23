@@ -43,6 +43,11 @@ ckan ogdch cleanup_resources
 ```
 
 ### Command to cleanup resource-files from the filestore
+**Deprecated:** use [`cleanup_filestore_orphans`](#command-to-clean-up-orphaned-files-in-the-resource-storage) instead.
+This command walks the whole of `ckan.storage_path` rather than only its `resources` folder, so it treats other uploads
+and every resource file as orphaned. It also reads the storage path when the module is imported, so it misses a storage
+path that is set later (e.g. by ckanext-envvars).
+
 When a resource gets deleted will be marked as deleted in the database and also its associated file in the CKAN
 FileStore won't be deleted. This command finds these orphaned files by checking whether their corresponding resource
 still exists.
@@ -51,6 +56,16 @@ It is meant to be run regularly by a cronjob. It also comes with a dryrun option
 
 ```bash
 ckan ogdch cleanup_filestore
+```
+
+### Command to clean up orphaned files in the resource storage
+Replaces `cleanup_filestore`. It only looks at the `resources` folder of `ckan.storage_path`, which is where CKAN stores
+uploaded resource files. It deletes files whose resource no longer exists, then removes directories left empty. Other
+uploads, such as group images, are not touched. It is meant to be run regularly by a cronjob. It also comes with a
+dryrun option.
+
+```bash
+ckan ogdch cleanup_filestore_orphans [--dryrun]
 ```
 
 ### Command to clean up the harvest jobs
